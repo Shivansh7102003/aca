@@ -11,6 +11,7 @@
     <a href="index.html" class="logo">ACCEL·AI</a>
     <div class="links">
       <a href="index.html">Home</a>
+      <a href="cpu.html">CPU</a>
       <a href="gpu.html">GPU</a>
       <a href="tpu.html">TPU</a>
       <a href="npu.html">NPU</a>
@@ -27,6 +28,10 @@
 
     <div class="sim-canvas-wrap">
       <canvas id="sim"></canvas>
+      <div class="sim-btn-bar">
+        <button class="sim-btn" id="btnPlayPause">⏸ PAUSE</button>
+        <button class="sim-btn" id="btnReset">↺ RESET</button>
+      </div>
     </div>
 
     <div class="sim-controls">
@@ -334,9 +339,26 @@ document.getElementById('workload').addEventListener('change', () => {
   prevWorkload = '';
 });
 
+let running = true;
+
+document.getElementById('btnPlayPause').addEventListener('click', () => {
+  running = !running;
+  document.getElementById('btnPlayPause').textContent = running ? '⏸ PAUSE' : '▶ PLAY';
+});
+
+document.getElementById('btnReset').addEventListener('click', () => {
+  frame = 0; configPhase = 0; configuredCells.clear(); routes = []; dataPackets = []; prevWorkload = '';
+  document.getElementById('gridSize').value = 8; document.getElementById('gridSizeVal').textContent = '8';
+  document.getElementById('dsp').value = 128; document.getElementById('dspVal').textContent = '128';
+  document.getElementById('clock').value = 250; document.getElementById('clockVal').textContent = '250';
+  document.getElementById('bram').value = 16; document.getElementById('bramVal').textContent = '16';
+  running = true;
+  document.getElementById('btnPlayPause').textContent = '⏸ PAUSE';
+});
+
 function loop() {
   const p = getP();
-  update(p);
+  if (running) update(p);
   draw(p);
   updateMetrics(p);
   requestAnimationFrame(loop);

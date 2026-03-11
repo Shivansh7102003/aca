@@ -95,8 +95,8 @@ nav .links a:hover, nav .links a.active { color: var(--cyan); }
 
 /* Cards */
 .cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 1.5rem;
   padding: 2rem;
   max-width: 1200px;
@@ -104,6 +104,8 @@ nav .links a:hover, nav .links a.active { color: var(--cyan); }
 }
 
 .card {
+  flex: 1 1 calc(25% - 1.5rem);
+  min-width: 220px;
   background: var(--card-bg);
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -361,10 +363,49 @@ nav .links a:hover, nav .links a.active { color: var(--cyan); }
   50% { opacity: 1; }
 }
 
+/* Simulation play/pause/reset buttons */
+.sim-btn-bar {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 8px;
+  z-index: 10;
+}
+
+.sim-btn {
+  background: rgba(6, 6, 20, 0.9);
+  border: 1px solid rgba(0, 229, 255, 0.2);
+  color: rgba(200, 200, 255, 0.7);
+  padding: 5px 16px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 0.7rem;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  transition: all 0.2s;
+  backdrop-filter: blur(6px);
+}
+
+.sim-btn:hover { border-color: var(--cyan); color: var(--cyan); }
+
+/* Compare grid: flex wrap for 5 cards */
+.compare-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.compare-card {
+  flex: 1 1 calc(33.333% - 0.7rem);
+  min-width: 220px;
+}
+
 @media (max-width: 768px) {
   .sim-page { grid-template-columns: 1fr; height: auto; }
   .sim-canvas-wrap { min-height: 350px; }
-  .compare-grid { grid-template-columns: 1fr; }
   .compare-bars { grid-template-columns: repeat(2, 1fr); }
   .hero h1 { font-size: 2rem; }
   nav .links { gap: 0.8rem; }

@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CPU Architecture - AI Accelerator Analysis</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <nav>
+    <a href="index.html" class="logo">ACCEL·AI</a>
+    <div class="links">
+      <a href="index.html">Home</a>
+      <a href="cpu.html" class="active">CPU</a>
+      <a href="gpu.html">GPU</a>
+      <a href="tpu.html">TPU</a>
+      <a href="npu.html">NPU</a>
+      <a href="fpga.html">FPGA</a>
+      <a href="compare.html">Compare</a>
+    </div>
+  </nav>
+
+  <div class="sim-page">
+    <div class="sim-title">
+      <h1 class="text-yellow">CPU — Superscalar Pipeline Architecture</h1>
+      <p>Multi-core out-of-order processor. Instructions flow IF→ID→EX→MEM→WB. Watch data-hazard stalls (bubbles) and branch misprediction pipeline flushes in real-time.</p>
+    </div>
+
+    <div class="sim-canvas-wrap">
+      <canvas id="sim"></canvas>
+      <div class="sim-btn-bar">
+        <button class="sim-btn" id="btnPlayPause">⏸ PAUSE</button>
+        <button class="sim-btn" id="btnReset">↺ RESET</button>
+      </div>
+    </div>
+
+    <div class="sim-controls">
+      <h3>Parameters</h3>
+      <div class="control-group">
+        <label>CPU Cores</label>
+        <input type="range" id="coreCount" min="1" max="16" value="4" step="1">
+        <div class="val" id="coreCountVal">4</div>
+      </div>
+      <div class="control-group">
+        <label>Superscalar Width (IPC)</label>
+        <input type="range" id="ipc" min="1" max="8" value="4" step="1">
+        <div class="val" id="ipcVal">4</div>
+      </div>
+      <div class="control-group">
+        <label>Pipeline Depth</label>
+        <input type="range" id="pipeDepth" min="5" max="15" value="10" step="1">
+        <div class="val" id="pipeDepthVal">10</div>
+      </div>
+      <div class="control-group">
+        <label>Clock Speed (GHz)</label>
+        <input type="range" id="clock" min="1.0" max="5.0" value="3.5" step="0.1">
+        <div class="val" id="clockVal">3.5</div>
+      </div>
+      <div class="control-group">
+        <label>L1 Cache (KB)</label>
+        <input type="range" id="l1" min="32" max="512" value="64" step="32">
+        <div class="val" id="l1Val">64</div>
+      </div>
+    </div>
+
+    <div class="metrics">
+      <div class="metric"><div class="label">Peak Compute</div><div class="value text-yellow" id="mGflops">0 GFLOPS</div></div>
+      <div class="metric"><div class="label">IPC (actual/peak)</div><div class="value text-cyan" id="mIpc">0 / 0</div></div>
+      <div class="metric"><div class="label">Pipeline Efficiency</div><div class="value text-green" id="mEff">0%</div></div>
+      <div class="metric"><div class="label">Branch Prediction</div><div class="value text-magenta" id="mBP">0%</div></div>
+    </div>
+  </div>
+
+<script>
+const canvas = document.getElementById('sim');
+const ctx = canvas.getContext('2d');
+const wrap = canvas.parentElement;
+let W, H;
+function resize() { W = canvas.width = wrap.clientWidth; H = canvas.height = wrap.clientHeight; }
+resize();
+window.addEventListener('resize', resize);
+
+document.querySelectorAll('input[type=range]').forEach(el => {
+  el.addEventListener('input', () => {
+    const v = document.getElementById(el.id + 'Val');
+    if (v) v.textContent = el.value;
+  });
+});
+
+function getP() {
+  return {
+    cores: +document.getElementById('coreCount').value,
+    ipc: +document.getElementById('ipc').value,
+    pipeDepth: +document.getElementById('pipeDepth').value,
+    clock: +document.getElementById('clock').value,
+    l1: +document.getElementById('l1').value
+  };
+}
+
+// Instruction types and colors
+const TYPES = ['ALU', 'FP', 'LD', 'BR'];
+const TCOLORS = { ALU: '#00e5ff', FP: '#00ff9d', LD: '#ff2d95', BR: '#ffd600', BUBBLE: '#151530', FLUSH: '#ff3333' };
+
+let coreData = [];
+let frame = 0, tickTimer = 0, running = true;
+let iTotal = 0, iBubble = 0, branchTotal = 0, branchMiss = 0;
+
+function initCores(p) {
+  coreData = Array.from({ length: p.cores }, () => ({
+    // pipeline[stage][slot] = null | {type, color}
+    pipeline: Array.from({ length: p.pipeDepth }, () => Array(p.ipc).fill(null)),
+    flushTimer: 0,
+    stallTimer: 0,
+    cacheFlash: []   // {hit, age}
+  }));
+  iTotal = 0; iBubble = 0; branchTotal = 0; branchMiss = 0;
+  tickTimer = 0; frame = 0;
+}
+
+function doTick(p) {
+  coreData.forEach(core => {
+    // Advance pipeline: shift stages forward (right = toward WB)
+    for (let s = p.pipeDepth - 1; s >= 1; s--) {
+      core.pipeline[s] = core.pipeline[s - 1].map(x => x ? { ...x } : null);
+    }
+
+    // Branch misprediction recovery: inject flush bubbles at IF
+    if (core.flushTimer > 0) {
+      core.pipeline[0] = Array(p.ipc).fill({ type: 'FLUSH', color: TCOLORS.FLUSH });
+      core.flushTimer--;
+      return;
+    }
+
+    // Data / structural hazard stall: inject bubbles at IF
+    if (core.stallTimer > 0) {
+      core.pipeline[0] = Array(p.ipc).fill({ type: 'BUBBLE', color: TCOLORS.BUBBLE });
+      core.stallTimer--;
+      iBubble += p.ipc;
+      return;
+    }
+
+    // Issue new instructions into IF stage
+    core.pipeline[0] = Array.from({ length: p.ipc }, () => {
+      // ~8% chance of structural / data hazard bubble
+      if (Math.random() < 0.08) { iBubble++; return { type: 'BUBBLE', color: TCOLORS.BUBBLE }; }
+
+      const t = TYPES[Math.floor(Math.random() * 4)];
+      iTotal++;
+
+      if (t === 'BR') {
+        branchTotal++;
+        // ~5% branch misprediction
+        if (Math.random() < 0.05) {
+          branchMiss++;
+          core.flushTimer = Math.ceil(p.pipeDepth / 2);
+          // Flush all in-flight stages beyond ID
+          for (let s = 2; s < p.pipeDepth; s++) {
+            core.pipeline[s] = Array(p.ipc).fill(null);
+          }
+          return { type: 'BR!', color: TCOLORS.FLUSH };
+        }
+      }
+
+      // Load: 20% L1 miss → 2-3 cycle stall
+      if (t === 'LD') {
+        const hit = Math.random() > 0.2;
+        core.cacheFlash.push({ hit, age: 0 });
+        if (!hit) core.stallTimer = 2 + Math.floor(Math.random() * 2);
+      }
+
+      return { type: t, color: TCOLORS[t] };
+    });
+  });
+}
+
+function update(p) {
+  frame++;
+  tickTimer++;
+  // Clock: use tickRate to control animation vs GHz (higher clock = faster ticks)
+  const tickRate = Math.max(1, Math.round(8 / p.clock));
+  if (tickTimer >= tickRate) { tickTimer = 0; doTick(p); }
+  coreData.forEach(core => {
+    core.cacheFlash = core.cacheFlash.filter(f => { f.age++; return f.age < 50; });
+  });
+}
+
+function getStageLabel(s, depth) {
+  if (depth <= 5) return ['IF', 'ID', 'EX', 'MEM', 'WB'][s] || 'EX';
+  if (s === 0) return 'IF';
+  if (s === 1) return 'ID';
+  if (s === depth - 2) return 'MEM';
+  if (s === depth - 1) return 'WB';
+  return 'EX' + (s - 1);
+}
+
+function draw(p) {
+  // Reinit if structure changed
+  if (coreData.length !== p.cores ||
+      (coreData[0] && coreData[0].pipeline.length !== p.pipeDepth) ||
+      (coreData[0] && coreData[0].pipeline[0].length !== p.ipc)) {
+    initCores(p);
+  }
+
+  ctx.clearRect(0, 0, W, H);
+  const mx = 12, my = 8;
+  const headerH = 18, legendH = 20;
+  const usableH = H - my * 2 - headerH - legendH;
+  const coreH = usableH / p.cores;
+  const stageW = (W - mx * 2 - 22) / p.pipeDepth; // 22px for cache indicator column
+  const slotH = (coreH - 16) / p.ipc;
+
+  // Stage column headers
+  ctx.textAlign = 'center';
+  for (let s = 0; s < p.pipeDepth; s++) {
+    const x = mx + s * stageW + stageW / 2;
+    const label = getStageLabel(s, p.pipeDepth);
+    const isKeyStage = s === 0 || s === 1 || s === p.pipeDepth - 2 || s === p.pipeDepth - 1;
+    ctx.fillStyle = `rgba(255, 214, 0, ${isKeyStage ? 0.65 : 0.25})`;
+    ctx.font = `${isKeyStage ? 'bold ' : ''}8px sans-serif`;
+    ctx.fillText(label, x, my + 12);
+    // Vertical grid line
+    ctx.strokeStyle = 'rgba(255, 214, 0, 0.06)';
+    ctx.beginPath(); ctx.moveTo(mx + s * stageW, my + headerH); ctx.lineTo(mx + s * stageW, H - my - legendH); ctx.stroke();
+  }
+
+  // Cores
+  coreData.forEach((core, ci) => {
+    const coreY = my + headerH + ci * coreH;
+    const isFlushing = core.flushTimer > 0;
+    const isStalling = core.stallTimer > 0;
+
+    // Core bounding box
+    ctx.fillStyle = isFlushing ? 'rgba(255,50,50,0.05)' : 'rgba(255,214,0,0.015)';
+    ctx.fillRect(mx, coreY + 2, W - mx * 2, coreH - 4);
+    ctx.strokeStyle = isFlushing ? 'rgba(255,60,60,0.3)' : isStalling ? 'rgba(255,150,0,0.25)' : 'rgba(255,214,0,0.08)';
+    ctx.strokeRect(mx, coreY + 2, W - mx * 2, coreH - 4);
+
+    // Core label
+    ctx.fillStyle = isFlushing ? '#ff5555' : isStalling ? '#ffaa00' : 'rgba(255,214,0,0.5)';
+    ctx.font = '7px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(`C${ci}`, mx + 3, coreY + 11);
+    ctx.textAlign = 'center';
+
+    // Pipeline cells
+    core.pipeline.forEach((stage, s) => {
+      stage.forEach((cell, sl) => {
+        const x = mx + s * stageW + 1;
+        const y = coreY + 14 + sl * slotH;
+        const cw = stageW - 2;
+        const ch = Math.max(1, slotH - 1);
+
+        if (!cell) {
+          ctx.fillStyle = 'rgba(255,255,255,0.01)';
+        } else if (cell.type === 'BUBBLE') {
+          ctx.fillStyle = 'rgba(20,20,50,0.7)';
+        } else {
+          const pulse = 0.5 + 0.3 * Math.sin(frame * 0.08 + s * 0.5 + sl + ci);
+          ctx.fillStyle = cell.color + Math.round(pulse * 220).toString(16).padStart(2, '0');
+        }
+        ctx.fillRect(x, y, cw, ch);
+
+        // Type label inside cell
+        if (ch > 9 && cell && cell.type !== 'BUBBLE') {
+          ctx.fillStyle = 'rgba(255,255,255,0.6)';
+          ctx.font = `${Math.min(7, ch - 2)}px sans-serif`;
+          ctx.fillText(cell.type.substring(0, 4), x + cw / 2, y + ch / 2 + 2.5);
+        }
+      });
+    });
+
+    // Cache hit/miss indicators (right edge column)
+    const cacheX = W - mx - 10;
+    core.cacheFlash.slice(-Math.floor((coreH - 16) / 10)).forEach((f, i) => {
+      const alpha = (1 - f.age / 50).toFixed(2);
+      ctx.beginPath();
+      ctx.arc(cacheX, coreY + 14 + i * 9, 3, 0, Math.PI * 2);
+      ctx.fillStyle = f.hit ? `rgba(0,255,157,${alpha})` : `rgba(255,150,0,${alpha})`;
+      ctx.fill();
+    });
+  });
+
+  // Legend at bottom
+  const legendY = H - my - 5;
+  const legend = [
+    ['ALU', TCOLORS.ALU], ['FP', TCOLORS.FP], ['LD/ST', TCOLORS.LD],
+    ['BR', TCOLORS.BR], ['BUBBLE', '#334'], ['FLUSH', TCOLORS.FLUSH],
+    ['● HIT', '#00ff9d'], ['● MISS', '#ff9600']
+  ];
+  const itemW = (W - mx * 2) / legend.length;
+  legend.forEach(([lbl, col], i) => {
+    const x = mx + i * itemW;
+    const isDot = lbl.startsWith('●');
+    if (!isDot) {
+      ctx.fillStyle = col;
+      ctx.fillRect(x, legendY - 7, 7, 7);
+    }
+    ctx.fillStyle = isDot ? col : 'rgba(255,255,255,0.35)';
+    ctx.font = '7px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(lbl, x + (isDot ? 0 : 9), legendY);
+  });
+}
+
+function updateMetrics(p) {
+  const gflops = (p.cores * p.ipc * p.clock).toFixed(1);
+  const effPct = (iTotal + iBubble) > 0 ? Math.round(iTotal / (iTotal + iBubble) * 100) : 95;
+  const ipcAchieved = (p.ipc * effPct / 100).toFixed(1);
+  const bpAcc = branchTotal > 0 ? Math.round((1 - branchMiss / branchTotal) * 100) : 95;
+  document.getElementById('mGflops').textContent = gflops + ' GFLOPS';
+  document.getElementById('mIpc').textContent = ipcAchieved + ' / ' + p.ipc;
+  document.getElementById('mEff').textContent = effPct + '%';
+  document.getElementById('mBP').textContent = bpAcc + '%';
+}
+
+// Play / Pause / Reset
+document.getElementById('btnPlayPause').addEventListener('click', () => {
+  running = !running;
+  document.getElementById('btnPlayPause').textContent = running ? '⏸ PAUSE' : '▶ PLAY';
+});
+
+document.getElementById('btnReset').addEventListener('click', () => {
+  const defaults = { coreCount: 4, ipc: 4, pipeDepth: 10, clock: 3.5, l1: 64 };
+  Object.entries(defaults).forEach(([id, val]) => {
+    document.getElementById(id).value = val;
+    document.getElementById(id + 'Val').textContent = val;
+  });
+  initCores(getP());
+  running = true;
+  document.getElementById('btnPlayPause').textContent = '⏸ PAUSE';
+});
+
+// Reinit pipeline when structural params change
+['coreCount', 'ipc', 'pipeDepth'].forEach(id => {
+  document.getElementById(id).addEventListener('change', () => initCores(getP()));
+});
+
+initCores(getP());
+
+function loop() {
+  const p = getP();
+  if (running) update(p);
+  draw(p);
+  updateMetrics(p);
+  requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>

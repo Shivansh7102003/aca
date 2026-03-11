@@ -11,6 +11,7 @@
     <a href="index.html" class="logo">ACCEL·AI</a>
     <div class="links">
       <a href="index.html">Home</a>
+      <a href="cpu.html">CPU</a>
       <a href="gpu.html">GPU</a>
       <a href="tpu.html">TPU</a>
       <a href="npu.html" class="active">NPU</a>
@@ -27,6 +28,10 @@
 
     <div class="sim-canvas-wrap">
       <canvas id="sim"></canvas>
+      <div class="sim-btn-bar">
+        <button class="sim-btn" id="btnPlayPause">⏸ PAUSE</button>
+        <button class="sim-btn" id="btnReset">↺ RESET</button>
+      </div>
     </div>
 
     <div class="sim-controls">
@@ -262,14 +267,29 @@ function updateMetrics(p) {
   document.getElementById('mEff').textContent = eff + ' TOPS/W';
 }
 
+let running = true;
+
+document.getElementById('btnPlayPause').addEventListener('click', () => {
+  running = !running;
+  document.getElementById('btnPlayPause').textContent = running ? '⏸ PAUSE' : '▶ PLAY';
+});
+
+document.getElementById('btnReset').addEventListener('click', () => {
+  frame = 0; pulses = []; neurons = [];
+  document.getElementById('cores').value = 8; document.getElementById('coresVal').textContent = '8';
+  document.getElementById('macs').value = 512; document.getElementById('macsVal').textContent = '512';
+  document.getElementById('layers').value = 6; document.getElementById('layersVal').textContent = '6';
+  document.getElementById('clock').value = 1.0; document.getElementById('clockVal').textContent = '1.0';
+  document.getElementById('sram').value = 8; document.getElementById('sramVal').textContent = '8';
+  running = true;
+  document.getElementById('btnPlayPause').textContent = '⏸ PAUSE';
+});
+
 function loop() {
   const p = getP();
-  update(p);
+  if (running) update(p);
   draw(p);
   updateMetrics(p);
   requestAnimationFrame(loop);
 }
 loop();
-</script>
-</body>
-</html>

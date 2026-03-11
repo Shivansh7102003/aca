@@ -11,6 +11,7 @@
     <a href="index.html" class="logo">ACCEL·AI</a>
     <div class="links">
       <a href="index.html">Home</a>
+      <a href="cpu.html">CPU</a>
       <a href="gpu.html">GPU</a>
       <a href="tpu.html" class="active">TPU</a>
       <a href="npu.html">NPU</a>
@@ -27,6 +28,10 @@
 
     <div class="sim-canvas-wrap">
       <canvas id="sim"></canvas>
+      <div class="sim-btn-bar">
+        <button class="sim-btn" id="btnPlayPause">⏸ PAUSE</button>
+        <button class="sim-btn" id="btnReset">↺ RESET</button>
+      </div>
     </div>
 
     <div class="sim-controls">
@@ -272,14 +277,29 @@ function updateMetrics(p) {
   document.getElementById('mPower').textContent = power + ' W';
 }
 
+let running = true;
+
+document.getElementById('btnPlayPause').addEventListener('click', () => {
+  running = !running;
+  document.getElementById('btnPlayPause').textContent = running ? '⏸ PAUSE' : '▶ PLAY';
+});
+
+document.getElementById('btnReset').addEventListener('click', () => {
+  frame = 0; waveFront = 0;
+  controls.arrayDim.value = 8; document.getElementById('arrayDimVal').textContent = '8';
+  controls.clock.value = 1.0; document.getElementById('clockVal').textContent = '1.0';
+  controls.hbm.value = 900; document.getElementById('hbmVal').textContent = '900';
+  controls.batch.value = 16; document.getElementById('batchVal').textContent = '16';
+  initPE(8);
+  running = true;
+  document.getElementById('btnPlayPause').textContent = '⏸ PAUSE';
+});
+
 function loop() {
   const p = getP();
-  update(p);
+  if (running) update(p);
   draw(p);
   updateMetrics(p);
   requestAnimationFrame(loop);
 }
 loop();
-</script>
-</body>
-</html>
