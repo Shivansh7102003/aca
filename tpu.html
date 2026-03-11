@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TPU Architecture - AI Accelerator Analysis</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <nav>
+    <a href="index.html" class="logo">ACCEL·AI</a>
+    <div class="links">
+      <a href="index.html">Home</a>
+      <a href="gpu.html">GPU</a>
+      <a href="tpu.html" class="active">TPU</a>
+      <a href="npu.html">NPU</a>
+      <a href="fpga.html">FPGA</a>
+      <a href="compare.html">Compare</a>
+    </div>
+  </nav>
+
+  <div class="sim-page">
+    <div class="sim-title">
+      <h1 class="text-magenta">TPU — Systolic Array Architecture</h1>
+      <p>Matrix Multiply Unit (MXU) uses a systolic array where data flows through processing elements in a wave pattern. Input activations enter from the left, weights from the top.</p>
+    </div>
+
+    <div class="sim-canvas-wrap">
+      <canvas id="sim"></canvas>
+    </div>
+
+    <div class="sim-controls">
+      <h3>Parameters</h3>
+      <div class="control-group">
+        <label>Array Dimension (N×N)</label>
+        <input type="range" id="arrayDim" min="4" max="16" value="8" step="2">
+        <div class="val" id="arrayDimVal">8</div>
+      </div>
+      <div class="control-group">
+        <label>Precision</label>
+        <select id="precision">
+          <option value="8">INT8</option>
+          <option value="16" selected>BFloat16</option>
+          <option value="32">FP32</option>
+        </select>
+      </div>
+      <div class="control-group">
+        <label>Clock Speed (GHz)</label>
+        <input type="range" id="clock" min="0.5" max="2.0" value="1.0" step="0.1">
+        <div class="val" id="clockVal">1.0</div>
+      </div>
+      <div class="control-group">
+        <label>HBM Bandwidth (GB/s)</label>
+        <input type="range" id="hbm" min="200" max="1600" value="900" step="100">
+        <div class="val" id="hbmVal">900</div>
+      </div>
+      <div class="control-group">
+        <label>Batch Size</label>
+        <input type="range" id="batch" min="1" max="64" value="16" step="1">
+        <div class="val" id="batchVal">16</div>
+      </div>
+    </div>
+
+    <div class="metrics">
+      <div class="metric"><div class="label">Peak TOPS</div><div class="value text-magenta" id="mTops">0</div></div>
+      <div class="metric"><div class="label">MXU Utilization</div><div class="value text-green" id="mUtil">0%</div></div>
+      <div class="metric"><div class="label">Latency</div><div class="value text-cyan" id="mLatency">0 ms</div></div>
+      <div class="metric"><div class="label">Power</div><div class="value text-yellow" id="mPower">0 W</div></div>
+    </div>
+  </div>
+
+<script>
+const canvas = document.getElementById('sim');
+const ctx = canvas.getContext('2d');
+const wrap = canvas.parentElement;
+let W, H;
+
+function resize() { W = canvas.width = wrap.clientWidth; H = canvas.height = wrap.clientHeight; }
+resize();
+window.addEventListener('resize', resize);
+
+const controls = {
+  arrayDim: document.getElementById('arrayDim'),
+  precision: document.getElementById('precision'),
+  clock: document.getElementById('clock'),
+  hbm: document.getElementById('hbm'),
+  batch: document.getElementById('batch')
+};
+
+function getP() {
+  return {
+    dim: +controls.arrayDim.value,
+    prec: +controls.precision.value,
+    clock: +controls.clock.value,
+    hbm: +controls.hbm.value,
+    batch: +controls.batch.value
+  };
+}
+
+document.querySelectorAll('input[type=range]').forEach(el => {
+  el.addEventListener('input', () => {
+    const v = document.getElementById(el.id + 'Val');
+    if (v) v.textContent = el.value;
+  });
+});
+
+// Systolic array state
+let waveFront = 0;
+let frame = 0;
+let peStates = []; // 2D array [row][col] = { active, accumulator, timer }
+
+function initPE(dim) {
+  peStates = [];
+  for (let r = 0; r < dim; r++) {
+    peStates[r] = [];
+    for (let c = 0; c < dim; c++) {
+      peStates[r][c] = { active: false, acc: 0, timer: 0 };
+    }
+  }
+}
+
+initPE(8);
+
+function update(p) {
+  frame++;
+  const speed = p.clock * 1.5;
+
+  if (peStates.length !== p.dim) initPE(p.dim);
+
+  waveFront += speed * 0.04;
+  if (waveFront > p.dim * 2 + 2) waveFront = -1;
+
+  for (let r = 0; r < p.dim; r++) {
+    for (let c = 0; c < p.dim; c++) {
+      const pe = peStates[r][c];
+      const diag = r + c;
+      pe.active = waveFront >= diag && waveFront < diag + 1.5;
+      if (pe.active) {
+        pe.acc = Math.min(1, pe.acc + 0.08);
+        pe.timer = frame;
+      } else if (waveFront > diag + 1.5) {
+        pe.acc = Math.max(0, pe.acc - 0.01);
+      }
+    }
+  }
+}
+
+function draw(p) {
+  ctx.clearRect(0, 0, W, H);
+  const margin = 60;
+  const gridSize = Math.min(W - margin * 2 - 80, H - margin * 2 - 40);
+  const cellSize = gridSize / p.dim;
+  const ox = (W - gridSize) / 2 + 20;
+  const oy = (H - gridSize) / 2 + 10;
+
+  // "Weights" label (top)
+  ctx.fillStyle = 'rgba(255, 45, 149, 0.6)';
+  ctx.font = '10px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('WEIGHTS INPUT', ox + gridSize / 2, oy - 30);
+  for (let c = 0; c < p.dim; c++) {
+    const x = ox + c * cellSize + cellSize / 2;
+    ctx.strokeStyle = 'rgba(255, 45, 149, 0.2)';
+    ctx.beginPath(); ctx.moveTo(x, oy - 25); ctx.lineTo(x, oy - 5); ctx.stroke();
+    // Weight arrows flowing down
+    const arrowY = oy - 25 + ((frame * p.clock * 0.8 + c * 10) % 20);
+    ctx.fillStyle = 'rgba(255, 45, 149, 0.6)';
+    ctx.beginPath(); ctx.arc(x, arrowY, 2, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // "Activations" label (left)
+  ctx.save();
+  ctx.translate(ox - 35, oy + gridSize / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.fillStyle = 'rgba(0, 229, 255, 0.6)';
+  ctx.fillText('ACTIVATIONS INPUT', 0, 0);
+  ctx.restore();
+  for (let r = 0; r < p.dim; r++) {
+    const y = oy + r * cellSize + cellSize / 2;
+    ctx.strokeStyle = 'rgba(0, 229, 255, 0.2)';
+    ctx.beginPath(); ctx.moveTo(ox - 25, y); ctx.lineTo(ox - 5, y); ctx.stroke();
+    const arrowX = ox - 25 + ((frame * p.clock * 0.8 + r * 10) % 20);
+    ctx.fillStyle = 'rgba(0, 229, 255, 0.6)';
+    ctx.beginPath(); ctx.arc(arrowX, y, 2, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // "Output" label (right)
+  ctx.fillStyle = 'rgba(0, 255, 157, 0.6)';
+  ctx.fillText('ACCUMULATOR OUTPUT', ox + gridSize + 50, oy + gridSize / 2);
+
+  // Draw PEs
+  for (let r = 0; r < p.dim; r++) {
+    for (let c = 0; c < p.dim; c++) {
+      const pe = peStates[r][c];
+      const x = ox + c * cellSize;
+      const y = oy + r * cellSize;
+      const pad = 2;
+
+      // PE background
+      const intensity = pe.active ? 0.6 + 0.3 * Math.sin(frame * 0.2) : pe.acc * 0.3;
+      ctx.fillStyle = pe.active
+        ? `rgba(255, 45, 149, ${intensity})`
+        : `rgba(255, 45, 149, ${pe.acc * 0.15})`;
+      ctx.fillRect(x + pad, y + pad, cellSize - pad * 2, cellSize - pad * 2);
+
+      // PE border
+      ctx.strokeStyle = pe.active
+        ? `rgba(255, 45, 149, 0.8)`
+        : `rgba(255, 45, 149, ${0.1 + pe.acc * 0.2})`;
+      ctx.strokeRect(x + pad, y + pad, cellSize - pad * 2, cellSize - pad * 2);
+
+      // Accumulator value inside
+      if (cellSize > 20) {
+        ctx.fillStyle = `rgba(255, 255, 255, ${0.3 + pe.acc * 0.5})`;
+        ctx.font = `${Math.min(10, cellSize * 0.3)}px sans-serif`;
+        ctx.fillText('MAC', x + cellSize / 2, y + cellSize / 2 + 3);
+      }
+
+      // Active glow
+      if (pe.active) {
+        ctx.shadowColor = '#ff2d95';
+        ctx.shadowBlur = 12;
+        ctx.strokeStyle = 'rgba(255, 45, 149, 0.5)';
+        ctx.strokeRect(x + pad, y + pad, cellSize - pad * 2, cellSize - pad * 2);
+        ctx.shadowBlur = 0;
+      }
+
+      // Data flow arrows between PEs
+      if (c < p.dim - 1) {
+        ctx.strokeStyle = `rgba(0, 229, 255, ${pe.active ? 0.4 : 0.05})`;
+        ctx.beginPath();
+        ctx.moveTo(x + cellSize - pad, y + cellSize / 2);
+        ctx.lineTo(x + cellSize + pad, y + cellSize / 2);
+        ctx.stroke();
+      }
+      if (r < p.dim - 1) {
+        ctx.strokeStyle = `rgba(255, 45, 149, ${pe.active ? 0.4 : 0.05})`;
+        ctx.beginPath();
+        ctx.moveTo(x + cellSize / 2, y + cellSize - pad);
+        ctx.lineTo(x + cellSize / 2, y + cellSize + pad);
+        ctx.stroke();
+      }
+    }
+  }
+
+  // Wave front indicator
+  const waveDiag = waveFront;
+  if (waveDiag >= 0 && waveDiag < p.dim * 2) {
+    ctx.strokeStyle = 'rgba(255, 45, 149, 0.15)';
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    const x1 = ox + Math.min(waveDiag, p.dim - 1) * cellSize + cellSize / 2;
+    const y1 = oy + Math.max(0, waveDiag - p.dim + 1) * cellSize + cellSize / 2;
+    const x2 = ox + Math.max(0, waveDiag - p.dim + 1) * cellSize + cellSize / 2;
+    const y2 = oy + Math.min(waveDiag, p.dim - 1) * cellSize + cellSize / 2;
+    ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+}
+
+function updateMetrics(p) {
+  const precFactor = p.prec === 8 ? 4 : p.prec === 16 ? 2 : 1;
+  const tops = (p.dim * p.dim * 2 * p.clock * precFactor) / 1000;
+  const activePEs = peStates.flat().filter(pe => pe.active).length;
+  const util = Math.round((activePEs / (p.dim * p.dim)) * 100);
+  const latency = ((p.dim * 2) / p.clock + p.batch * 0.5).toFixed(1);
+  const power = Math.round(100 + p.dim * p.dim * 0.8 * p.clock + p.hbm * 0.03);
+
+  document.getElementById('mTops').textContent = tops.toFixed(1) + ' TOPS';
+  document.getElementById('mUtil').textContent = util + '%';
+  document.getElementById('mLatency').textContent = latency + ' ms';
+  document.getElementById('mPower').textContent = power + ' W';
+}
+
+function loop() {
+  const p = getP();
+  update(p);
+  draw(p);
+  updateMetrics(p);
+  requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>

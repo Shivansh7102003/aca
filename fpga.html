@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FPGA Architecture - AI Accelerator Analysis</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <nav>
+    <a href="index.html" class="logo">ACCEL·AI</a>
+    <div class="links">
+      <a href="index.html">Home</a>
+      <a href="gpu.html">GPU</a>
+      <a href="tpu.html">TPU</a>
+      <a href="npu.html">NPU</a>
+      <a href="fpga.html" class="active">FPGA</a>
+      <a href="compare.html">Compare</a>
+    </div>
+  </nav>
+
+  <div class="sim-page">
+    <div class="sim-title">
+      <h1 class="text-purple">FPGA — Reconfigurable Logic Architecture</h1>
+      <p>Configurable Logic Blocks (CLBs) connected via programmable routing. The fabric reconfigures for each workload, creating custom dataflow pipelines.</p>
+    </div>
+
+    <div class="sim-canvas-wrap">
+      <canvas id="sim"></canvas>
+    </div>
+
+    <div class="sim-controls">
+      <h3>Parameters</h3>
+      <div class="control-group">
+        <label>CLB Grid Size</label>
+        <input type="range" id="gridSize" min="4" max="16" value="8" step="2">
+        <div class="val" id="gridSizeVal">8</div>
+      </div>
+      <div class="control-group">
+        <label>DSP Blocks</label>
+        <input type="range" id="dsp" min="16" max="512" value="128" step="16">
+        <div class="val" id="dspVal">128</div>
+      </div>
+      <div class="control-group">
+        <label>Target Workload</label>
+        <select id="workload">
+          <option value="cnn">CNN Inference</option>
+          <option value="rnn">RNN/LSTM</option>
+          <option value="transformer">Transformer</option>
+        </select>
+      </div>
+      <div class="control-group">
+        <label>Clock Speed (MHz)</label>
+        <input type="range" id="clock" min="100" max="500" value="250" step="25">
+        <div class="val" id="clockVal">250</div>
+      </div>
+      <div class="control-group">
+        <label>BRAM (Mb)</label>
+        <input type="range" id="bram" min="4" max="64" value="16" step="4">
+        <div class="val" id="bramVal">16</div>
+      </div>
+    </div>
+
+    <div class="metrics">
+      <div class="metric"><div class="label">Throughput</div><div class="value text-purple" id="mThroughput">0 GOPS</div></div>
+      <div class="metric"><div class="label">CLB Utilization</div><div class="value text-green" id="mUtil">0%</div></div>
+      <div class="metric"><div class="label">Latency</div><div class="value text-cyan" id="mLatency">0 ms</div></div>
+      <div class="metric"><div class="label">Power</div><div class="value text-yellow" id="mPower">0 W</div></div>
+    </div>
+  </div>
+
+<script>
+const canvas = document.getElementById('sim');
+const ctx = canvas.getContext('2d');
+const wrap = canvas.parentElement;
+let W, H;
+
+function resize() { W = canvas.width = wrap.clientWidth; H = canvas.height = wrap.clientHeight; }
+resize();
+window.addEventListener('resize', resize);
+
+document.querySelectorAll('input[type=range]').forEach(el => {
+  el.addEventListener('input', () => {
+    const v = document.getElementById(el.id + 'Val');
+    if (v) v.textContent = el.value;
+  });
+});
+
+function getP() {
+  return {
+    grid: +document.getElementById('gridSize').value,
+    dsp: +document.getElementById('dsp').value,
+    workload: document.getElementById('workload').value,
+    clock: +document.getElementById('clock').value,
+    bram: +document.getElementById('bram').value
+  };
+}
+
+let frame = 0;
+let configPhase = 0; // 0-1, how much of the grid is configured
+let configuredCells = new Set();
+let routes = []; // {from: [r,c], to: [r,c]}
+let dataPackets = []; // {routeIdx, progress, speed}
+let prevWorkload = '';
+
+// Generate configuration pattern based on workload
+function generateConfig(p) {
+  configuredCells.clear();
+  routes = [];
+  const g = p.grid;
+
+  if (p.workload === 'cnn') {
+    // CNN: column-based pipeline (conv layers)
+    for (let c = 1; c < g - 1; c++) {
+      for (let r = 1; r < g - 1; r++) {
+        if ((c + r) % 2 === 0) configuredCells.add(`${r}-${c}`);
+      }
+    }
+    for (let c = 1; c < g - 2; c++) {
+      for (let r = 1; r < g - 1; r++) {
+        if (configuredCells.has(`${r}-${c}`) && configuredCells.has(`${r}-${c + 1}`)) {
+          routes.push({ from: [r, c], to: [r, c + 1] });
+        }
+        if (r < g - 2 && configuredCells.has(`${r}-${c}`) && configuredCells.has(`${r + 1}-${c}`)) {
+          routes.push({ from: [r, c], to: [r + 1, c] });
+        }
+      }
+    }
+  } else if (p.workload === 'rnn') {
+    // RNN: feedback loop pattern
+    for (let r = 1; r < g - 1; r++) {
+      for (let c = 1; c < g - 1; c++) {
+        if (r >= g / 4 && r < g * 3 / 4) configuredCells.add(`${r}-${c}`);
+      }
+    }
+    for (let r = Math.ceil(g / 4); r < Math.floor(g * 3 / 4); r++) {
+      for (let c = 1; c < g - 2; c++) {
+        routes.push({ from: [r, c], to: [r, c + 1] });
+      }
+      // Feedback loop
+      routes.push({ from: [r, g - 2], to: [r, 1] });
+    }
+  } else {
+    // Transformer: attention pattern (mesh)
+    for (let r = 0; r < g; r++) {
+      for (let c = 0; c < g; c++) {
+        if ((r + c) % 3 !== 0) configuredCells.add(`${r}-${c}`);
+      }
+    }
+    for (let r = 0; r < g; r++) {
+      for (let c = 0; c < g - 1; c++) {
+        if (configuredCells.has(`${r}-${c}`) && configuredCells.has(`${r}-${c + 1}`)) {
+          routes.push({ from: [r, c], to: [r, c + 1] });
+        }
+      }
+      if (r < g - 1) {
+        for (let c = 0; c < g; c++) {
+          if (configuredCells.has(`${r}-${c}`) && configuredCells.has(`${r + 1}-${c}`)) {
+            routes.push({ from: [r, c], to: [r + 1, c] });
+          }
+        }
+      }
+    }
+  }
+}
+
+function update(p) {
+  frame++;
+  if (p.workload !== prevWorkload) {
+    prevWorkload = p.workload;
+    configPhase = 0;
+    dataPackets = [];
+    generateConfig(p);
+  }
+
+  // Configuration animation
+  if (configPhase < 1) {
+    configPhase += 0.015;
+  }
+
+  // Spawn data packets on routes
+  if (configPhase >= 1 && routes.length > 0 && frame % Math.max(2, Math.round(15 - p.clock / 50)) === 0) {
+    const routeIdx = Math.floor(Math.random() * routes.length);
+    dataPackets.push({
+      routeIdx,
+      progress: 0,
+      speed: p.clock / 250
+    });
+  }
+
+  dataPackets.forEach(d => { d.progress += d.speed * 0.04; });
+  dataPackets = dataPackets.filter(d => d.progress <= 1);
+}
+
+function draw(p) {
+  ctx.clearRect(0, 0, W, H);
+  const margin = 50;
+  const gridPx = Math.min(W - margin * 2, H - margin * 2 - 20);
+  const cellSize = gridPx / p.grid;
+  const ox = (W - gridPx) / 2;
+  const oy = (H - gridPx) / 2;
+
+  // Draw routing channels (background grid)
+  ctx.strokeStyle = 'rgba(168, 85, 247, 0.06)';
+  for (let i = 0; i <= p.grid; i++) {
+    ctx.beginPath(); ctx.moveTo(ox + i * cellSize, oy); ctx.lineTo(ox + i * cellSize, oy + gridPx); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(ox, oy + i * cellSize); ctx.lineTo(ox + gridPx, oy + i * cellSize); ctx.stroke();
+  }
+
+  const configCount = Math.floor(configPhase * configuredCells.size);
+  const cellArray = [...configuredCells];
+
+  // Draw CLBs
+  for (let r = 0; r < p.grid; r++) {
+    for (let c = 0; c < p.grid; c++) {
+      const x = ox + c * cellSize;
+      const y = oy + r * cellSize;
+      const pad = 3;
+      const key = `${r}-${c}`;
+      const isConfigured = configuredCells.has(key);
+      const configIdx = cellArray.indexOf(key);
+      const isRevealed = configIdx >= 0 && configIdx < configCount;
+
+      if (isRevealed) {
+        // Configured + revealed
+        const pulse = 0.4 + 0.2 * Math.sin(frame * 0.05 + r + c);
+        ctx.fillStyle = `rgba(168, 85, 247, ${pulse})`;
+        ctx.fillRect(x + pad, y + pad, cellSize - pad * 2, cellSize - pad * 2);
+        ctx.strokeStyle = `rgba(168, 85, 247, 0.7)`;
+
+        // Glow during config
+        if (configIdx > configCount - 5) {
+          ctx.shadowColor = '#a855f7';
+          ctx.shadowBlur = 10;
+        }
+        ctx.strokeRect(x + pad, y + pad, cellSize - pad * 2, cellSize - pad * 2);
+        ctx.shadowBlur = 0;
+
+        // CLB label
+        if (cellSize > 25) {
+          ctx.fillStyle = 'rgba(255,255,255,0.5)';
+          ctx.font = `${Math.min(9, cellSize * 0.25)}px sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.fillText('CLB', x + cellSize / 2, y + cellSize / 2 + 3);
+        }
+      } else {
+        // Unconfigured
+        ctx.fillStyle = 'rgba(168, 85, 247, 0.03)';
+        ctx.fillRect(x + pad, y + pad, cellSize - pad * 2, cellSize - pad * 2);
+        ctx.strokeStyle = 'rgba(168, 85, 247, 0.08)';
+        ctx.strokeRect(x + pad, y + pad, cellSize - pad * 2, cellSize - pad * 2);
+      }
+    }
+  }
+
+  // Draw routes
+  if (configPhase >= 0.5) {
+    const routeAlpha = Math.min(1, (configPhase - 0.5) * 2);
+    routes.forEach(route => {
+      const [r1, c1] = route.from;
+      const [r2, c2] = route.to;
+      const x1 = ox + c1 * cellSize + cellSize / 2;
+      const y1 = oy + r1 * cellSize + cellSize / 2;
+      const x2 = ox + c2 * cellSize + cellSize / 2;
+      const y2 = oy + r2 * cellSize + cellSize / 2;
+
+      ctx.strokeStyle = `rgba(168, 85, 247, ${0.15 * routeAlpha})`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      ctx.lineWidth = 1;
+    });
+  }
+
+  // Draw data packets
+  dataPackets.forEach(d => {
+    if (d.routeIdx >= routes.length) return;
+    const route = routes[d.routeIdx];
+    const [r1, c1] = route.from;
+    const [r2, c2] = route.to;
+    const x1 = ox + c1 * cellSize + cellSize / 2;
+    const y1 = oy + r1 * cellSize + cellSize / 2;
+    const x2 = ox + c2 * cellSize + cellSize / 2;
+    const y2 = oy + r2 * cellSize + cellSize / 2;
+    const px = x1 + (x2 - x1) * d.progress;
+    const py = y1 + (y2 - y1) * d.progress;
+
+    ctx.beginPath();
+    ctx.arc(px, py, 2.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#e9d5ff';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(px, py, 6, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(168, 85, 247, 0.3)';
+    ctx.stroke();
+  });
+
+  // Status label
+  ctx.fillStyle = configPhase < 1 ? 'rgba(255, 214, 0, 0.7)' : 'rgba(0, 255, 157, 0.7)';
+  ctx.font = '11px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(
+    configPhase < 1 ? `CONFIGURING — ${Math.round(configPhase * 100)}%` : `RUNNING — ${p.workload.toUpperCase()}`,
+    W / 2, oy - 15
+  );
+
+  // BRAM indicator
+  const bramW = Math.min(W - margin * 2, p.bram * 8);
+  const bramX = (W - bramW) / 2;
+  ctx.fillStyle = 'rgba(168, 85, 247, 0.05)';
+  ctx.fillRect(bramX, oy + gridPx + 15, bramW, 14);
+  ctx.strokeStyle = 'rgba(168, 85, 247, 0.15)';
+  ctx.strokeRect(bramX, oy + gridPx + 15, bramW, 14);
+  ctx.fillStyle = 'rgba(168, 85, 247, 0.5)';
+  ctx.font = '8px sans-serif';
+  ctx.fillText(`BRAM — ${p.bram} Mb`, W / 2, oy + gridPx + 25);
+}
+
+function updateMetrics(p) {
+  const gops = (p.dsp * 2 * p.clock / 1000).toFixed(1);
+  const util = Math.round((configuredCells.size / (p.grid * p.grid)) * 100 * configPhase);
+  const latency = (p.grid * 2 / (p.clock / 100) + 1).toFixed(1);
+  const power = Math.round(3 + p.grid * p.grid * 0.1 + p.dsp * 0.02 * (p.clock / 100) + p.bram * 0.1);
+
+  document.getElementById('mThroughput').textContent = gops + ' GOPS';
+  document.getElementById('mUtil').textContent = util + '%';
+  document.getElementById('mLatency').textContent = latency + ' ms';
+  document.getElementById('mPower').textContent = power + ' W';
+}
+
+// Re-trigger config on workload change
+document.getElementById('workload').addEventListener('change', () => {
+  configPhase = 0;
+  dataPackets = [];
+  prevWorkload = '';
+});
+
+function loop() {
+  const p = getP();
+  update(p);
+  draw(p);
+  updateMetrics(p);
+  requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>

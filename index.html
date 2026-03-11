@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI Accelerator Architecture Analysis</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <nav>
+    <a href="index.html" class="logo">ACCEL·AI</a>
+    <div class="links">
+      <a href="index.html" class="active">Home</a>
+      <a href="gpu.html">GPU</a>
+      <a href="tpu.html">TPU</a>
+      <a href="npu.html">NPU</a>
+      <a href="fpga.html">FPGA</a>
+      <a href="compare.html">Compare</a>
+    </div>
+  </nav>
+
+  <canvas id="heroBg"></canvas>
+
+  <section class="hero">
+    <h1>AI Accelerator Architecture Analysis</h1>
+    <p>Real-time interactive simulations of modern AI hardware architectures.
+       Explore how GPUs, TPUs, NPUs, and FPGAs process neural network workloads.</p>
+  </section>
+
+  <section class="cards">
+    <a href="gpu.html" class="card">
+      <span class="tag text-cyan" style="border-color: var(--cyan)">SIMT</span>
+      <h3 class="text-cyan">GPU Architecture</h3>
+      <p>Massively parallel CUDA cores executing thousands of threads simultaneously. Optimized for throughput-oriented workloads.</p>
+    </a>
+    <a href="tpu.html" class="card">
+      <span class="tag text-magenta" style="border-color: var(--magenta)">Systolic</span>
+      <h3 class="text-magenta">TPU Architecture</h3>
+      <p>Google's Tensor Processing Unit with systolic array design for matrix multiply-accumulate operations at scale.</p>
+    </a>
+    <a href="npu.html" class="card">
+      <span class="tag text-green" style="border-color: var(--green)">Neural</span>
+      <h3 class="text-green">NPU Architecture</h3>
+      <p>Dedicated neural processing unit with specialized MAC arrays and on-chip memory for efficient inference.</p>
+    </a>
+    <a href="fpga.html" class="card">
+      <span class="tag text-purple" style="border-color: var(--purple)">Reconfigurable</span>
+      <h3 class="text-purple">FPGA Architecture</h3>
+      <p>Field-programmable gate arrays with reconfigurable logic blocks and custom dataflow pipelines.</p>
+    </a>
+    <a href="compare.html" class="card" style="grid-column: 1 / -1;">
+      <span class="tag text-yellow" style="border-color: var(--yellow)">Analysis</span>
+      <h3 class="text-yellow">Architecture Comparison</h3>
+      <p>Run the same AI workload across all four architectures simultaneously and compare throughput, latency, power efficiency, and utilization in real-time.</p>
+    </a>
+  </section>
+
+<script>
+const canvas = document.getElementById('heroBg');
+const ctx = canvas.getContext('2d');
+canvas.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:0;';
+
+let particles = [];
+const PARTICLE_COUNT = 80;
+
+function resize() {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+}
+
+function init() {
+  resize();
+  particles = [];
+  for (let i = 0; i < PARTICLE_COUNT; i++) {
+    particles.push({
+      x: Math.random() * canvas.width,
+      y: Math.random() * canvas.height,
+      vx: (Math.random() - 0.5) * 0.4,
+      vy: (Math.random() - 0.5) * 0.4,
+      r: Math.random() * 1.5 + 0.5
+    });
+  }
+}
+
+function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  for (let i = 0; i < particles.length; i++) {
+    const p = particles[i];
+    p.x += p.vx; p.y += p.vy;
+    if (p.x < 0 || p.x > canvas.width) p.vx *= -1;
+    if (p.y < 0 || p.y > canvas.height) p.vy *= -1;
+
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(0, 229, 255, 0.4)';
+    ctx.fill();
+
+    for (let j = i + 1; j < particles.length; j++) {
+      const q = particles[j];
+      const dx = p.x - q.x, dy = p.y - q.y;
+      const dist = dx * dx + dy * dy;
+      if (dist < 15000) {
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(q.x, q.y);
+        ctx.strokeStyle = `rgba(0, 229, 255, ${0.08 * (1 - dist / 15000)})`;
+        ctx.stroke();
+      }
+    }
+  }
+  requestAnimationFrame(draw);
+}
+
+window.addEventListener('resize', resize);
+init();
+draw();
+</script>
+</body>
+</html>

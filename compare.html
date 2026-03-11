@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Architecture Comparison - AI Accelerator Analysis</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <nav>
+    <a href="index.html" class="logo">ACCEL·AI</a>
+    <div class="links">
+      <a href="index.html">Home</a>
+      <a href="gpu.html">GPU</a>
+      <a href="tpu.html">TPU</a>
+      <a href="npu.html">NPU</a>
+      <a href="fpga.html">FPGA</a>
+      <a href="compare.html" class="active">Compare</a>
+    </div>
+  </nav>
+
+  <div class="compare-page">
+    <h1 class="text-yellow">Architecture Comparison</h1>
+    <p>Run the same workload across all four architectures simultaneously and compare performance.</p>
+
+    <div class="compare-controls">
+      <label>Workload:</label>
+      <select id="workload">
+        <option value="matmul">Matrix Multiplication (1024×1024)</option>
+        <option value="cnn">CNN Inference (ResNet-50)</option>
+        <option value="transformer">Transformer (BERT-Base)</option>
+        <option value="rnn">RNN/LSTM Sequence</option>
+      </select>
+      <label>Batch Size:</label>
+      <select id="batchSize">
+        <option value="1">1</option>
+        <option value="8">8</option>
+        <option value="32" selected>32</option>
+        <option value="128">128</option>
+      </select>
+    </div>
+
+    <div class="compare-grid">
+      <div class="compare-card">
+        <h3><span class="text-cyan">GPU</span><span class="text-dim" id="gpuStatus">Running</span></h3>
+        <canvas id="gpuCanvas"></canvas>
+      </div>
+      <div class="compare-card">
+        <h3><span class="text-magenta">TPU</span><span class="text-dim" id="tpuStatus">Running</span></h3>
+        <canvas id="tpuCanvas"></canvas>
+      </div>
+      <div class="compare-card">
+        <h3><span class="text-green">NPU</span><span class="text-dim" id="npuStatus">Running</span></h3>
+        <canvas id="npuCanvas"></canvas>
+      </div>
+      <div class="compare-card">
+        <h3><span class="text-purple">FPGA</span><span class="text-dim" id="fpgaStatus">Running</span></h3>
+        <canvas id="fpgaCanvas"></canvas>
+      </div>
+    </div>
+
+    <div class="compare-bars">
+      <div class="bar-card">
+        <div class="name">Throughput (TOPS)</div>
+        <div id="barThroughput"></div>
+      </div>
+      <div class="bar-card">
+        <div class="name">Latency (ms)</div>
+        <div id="barLatency"></div>
+      </div>
+      <div class="bar-card">
+        <div class="name">Power Efficiency (TOPS/W)</div>
+        <div id="barEfficiency"></div>
+      </div>
+      <div class="bar-card">
+        <div class="name">Utilization (%)</div>
+        <div id="barUtil"></div>
+      </div>
+    </div>
+  </div>
+
+<script>
+// Workload profiles: {throughput, latency, efficiency, utilization} relative scores
+const profiles = {
+  matmul: {
+    gpu:  { tp: 85, lat: 25, eff: 35, util: 90 },
+    tpu:  { tp: 95, lat: 15, eff: 55, util: 95 },
+    npu:  { tp: 40, lat: 40, eff: 80, util: 70 },
+    fpga: { tp: 30, lat: 35, eff: 60, util: 65 },
+  },
+  cnn: {
+    gpu:  { tp: 80, lat: 20, eff: 30, util: 85 },
+    tpu:  { tp: 90, lat: 12, eff: 50, util: 92 },
+    npu:  { tp: 60, lat: 10, eff: 90, util: 88 },
+    fpga: { tp: 45, lat: 30, eff: 65, util: 72 },
+  },
+  transformer: {
+    gpu:  { tp: 90, lat: 18, eff: 28, util: 88 },
+    tpu:  { tp: 92, lat: 14, eff: 45, util: 90 },
+    npu:  { tp: 50, lat: 35, eff: 70, util: 65 },
+    fpga: { tp: 35, lat: 50, eff: 55, util: 58 },
+  },
+  rnn: {
+    gpu:  { tp: 55, lat: 40, eff: 25, util: 60 },
+    tpu:  { tp: 65, lat: 30, eff: 40, util: 70 },
+    npu:  { tp: 70, lat: 20, eff: 85, util: 80 },
+    fpga: { tp: 50, lat: 25, eff: 70, util: 75 },
+  }
+};
+
+const batchMultiplier = { 1: 0.3, 8: 0.6, 32: 1.0, 128: 1.4 };
+
+function getWorkload() {
+  const wl = document.getElementById('workload').value;
+  const bs = +document.getElementById('batchSize').value;
+  const bm = batchMultiplier[bs];
+  const p = profiles[wl];
+  return {
+    gpu:  { tp: p.gpu.tp * bm, lat: p.gpu.lat / bm, eff: p.gpu.eff, util: Math.min(100, p.gpu.util * bm) },
+    tpu:  { tp: p.tpu.tp * bm, lat: p.tpu.lat / bm, eff: p.tpu.eff, util: Math.min(100, p.tpu.util * bm) },
+    npu:  { tp: p.npu.tp * bm, lat: p.npu.lat / bm, eff: p.npu.eff, util: Math.min(100, p.npu.util * bm) },
+    fpga: { tp: p.fpga.tp * bm, lat: p.fpga.lat / bm, eff: p.fpga.eff, util: Math.min(100, p.fpga.util * bm) }
+  };
+}
+
+// Mini simulations for each canvas
+const canvases = {
+  gpu: document.getElementById('gpuCanvas'),
+  tpu: document.getElementById('tpuCanvas'),
+  npu: document.getElementById('npuCanvas'),
+  fpga: document.getElementById('fpgaCanvas')
+};
+
+function resizeCanvases() {
+  Object.values(canvases).forEach(c => {
+    c.width = c.parentElement.clientWidth;
+    c.height = 180;
+  });
+}
+resizeCanvases();
+window.addEventListener('resize', resizeCanvases);
+
+let frame = 0;
+let animatedBars = { gpu: {}, tpu: {}, npu: {}, fpga: {} };
+
+// GPU mini sim: parallel cores processing
+function drawGPU(ctx, w, h, score) {
+  const cols = 16, rows = 8;
+  const cw = (w - 20) / cols, ch = (h - 20) / rows;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const x = 10 + c * cw, y = 10 + r * ch;
+      const active = Math.random() * 100 < score.util;
+      ctx.fillStyle = active
+        ? `rgba(0, 229, 255, ${0.3 + 0.4 * Math.sin(frame * 0.1 + r + c)})`
+        : 'rgba(0, 229, 255, 0.04)';
+      ctx.fillRect(x + 1, y + 1, cw - 2, ch - 2);
+    }
+  }
+  // Data flow particles
+  for (let i = 0; i < 8; i++) {
+    const px = ((frame * 2 + i * w / 8) % w);
+    const py = 10 + Math.random() * (h - 20);
+    ctx.beginPath(); ctx.arc(px, py, 1.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#00e5ff'; ctx.fill();
+  }
+}
+
+// TPU mini sim: systolic wave
+function drawTPU(ctx, w, h, score) {
+  const dim = 8, cellSz = Math.min((w - 20) / dim, (h - 20) / dim);
+  const ox = (w - dim * cellSz) / 2, oy = (h - dim * cellSz) / 2;
+  const wave = (frame * 0.05) % (dim * 2);
+  for (let r = 0; r < dim; r++) {
+    for (let c = 0; c < dim; c++) {
+      const diag = r + c;
+      const active = wave >= diag && wave < diag + 1.5;
+      ctx.fillStyle = active
+        ? `rgba(255, 45, 149, ${0.5 + 0.3 * Math.sin(frame * 0.2)})`
+        : 'rgba(255, 45, 149, 0.05)';
+      ctx.fillRect(ox + c * cellSz + 1, oy + r * cellSz + 1, cellSz - 2, cellSz - 2);
+    }
+  }
+}
+
+// NPU mini sim: neural pulses
+function drawNPU(ctx, w, h, score) {
+  const layers = 5, neuronsPerLayer = 6;
+  const lSpacing = w / (layers + 1), nSpacing = h / (neuronsPerLayer + 1);
+  for (let l = 0; l < layers; l++) {
+    const x = (l + 1) * lSpacing;
+    for (let n = 0; n < neuronsPerLayer; n++) {
+      const y = (n + 1) * nSpacing;
+      const active = Math.random() * 100 < score.util;
+      ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2);
+      ctx.fillStyle = active ? `rgba(0, 255, 157, ${0.5 + 0.3 * Math.sin(frame * 0.1 + l)})` : 'rgba(0, 255, 157, 0.08)';
+      ctx.fill();
+      if (l < layers - 1) {
+        ctx.strokeStyle = 'rgba(0, 255, 157, 0.04)';
+        ctx.beginPath(); ctx.moveTo(x + 5, y); ctx.lineTo((l + 2) * lSpacing - 5, y); ctx.stroke();
+      }
+    }
+  }
+  for (let i = 0; i < 5; i++) {
+    const px = ((frame * 1.5 + i * w / 5) % w);
+    ctx.beginPath(); ctx.arc(px, h / 2 + Math.sin(frame * 0.05 + i) * 30, 2, 0, Math.PI * 2);
+    ctx.fillStyle = '#00ff9d'; ctx.fill();
+  }
+}
+
+// FPGA mini sim: configured blocks with data flow
+function drawFPGA(ctx, w, h, score) {
+  const dim = 8, cellSz = Math.min((w - 20) / dim, (h - 20) / dim);
+  const ox = (w - dim * cellSz) / 2, oy = (h - dim * cellSz) / 2;
+  for (let r = 0; r < dim; r++) {
+    for (let c = 0; c < dim; c++) {
+      const configured = (r + c) % 3 !== 0;
+      ctx.fillStyle = configured
+        ? `rgba(168, 85, 247, ${0.2 + 0.15 * Math.sin(frame * 0.04 + r * 2 + c)})`
+        : 'rgba(168, 85, 247, 0.03)';
+      ctx.fillRect(ox + c * cellSz + 1, oy + r * cellSz + 1, cellSz - 2, cellSz - 2);
+    }
+  }
+  for (let i = 0; i < 6; i++) {
+    const row = Math.floor(i * dim / 6);
+    const px = ox + ((frame * 1.2 + i * 30) % (dim * cellSz));
+    const py = oy + row * cellSz + cellSz / 2;
+    ctx.beginPath(); ctx.arc(px, py, 2, 0, Math.PI * 2);
+    ctx.fillStyle = '#e9d5ff'; ctx.fill();
+  }
+}
+
+// Render comparison bars
+function renderBars(wl) {
+  const archs = ['gpu', 'tpu', 'npu', 'fpga'];
+  const colors = { gpu: '#00e5ff', tpu: '#ff2d95', npu: '#00ff9d', fpga: '#a855f7' };
+  const labels = { gpu: 'GPU', tpu: 'TPU', npu: 'NPU', fpga: 'FPGA' };
+  const metrics = ['Throughput', 'Latency', 'Efficiency', 'Util'];
+  const keys = ['tp', 'lat', 'eff', 'util'];
+  const ids = ['barThroughput', 'barLatency', 'barEfficiency', 'barUtil'];
+  const units = ['TOPS', 'ms', 'TOPS/W', '%'];
+  const invertLat = [false, true, false, false]; // lower latency is better
+
+  ids.forEach((id, mi) => {
+    const container = document.getElementById(id);
+    let html = '';
+    const maxVal = Math.max(...archs.map(a => wl[a][keys[mi]]));
+    archs.forEach(a => {
+      const val = wl[a][keys[mi]];
+      const pct = invertLat[mi] ? ((maxVal - val) / maxVal * 80 + 20) : (val / maxVal * 100);
+      const target = animatedBars[a][keys[mi]] || 0;
+      animatedBars[a][keys[mi]] = target + (pct - target) * 0.1;
+      const displayVal = invertLat[mi] ? val.toFixed(1) : val.toFixed(1);
+      html += `
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
+          <span style="width:35px;font-size:0.7rem;color:${colors[a]}">${labels[a]}</span>
+          <div style="flex:1;height:6px;background:rgba(255,255,255,0.05);border-radius:3px;overflow:hidden;">
+            <div style="width:${animatedBars[a][keys[mi]]}%;height:100%;background:${colors[a]};border-radius:3px;transition:width 0.3s;"></div>
+          </div>
+          <span style="width:50px;text-align:right;font-size:0.8rem;font-weight:600;color:${colors[a]}">${displayVal}</span>
+        </div>`;
+    });
+    container.innerHTML = html;
+  });
+}
+
+function loop() {
+  frame++;
+  const wl = getWorkload();
+
+  // Draw mini simulations
+  Object.entries(canvases).forEach(([key, canvas]) => {
+    const c = canvas.getContext('2d');
+    c.clearRect(0, 0, canvas.width, canvas.height);
+    if (key === 'gpu') drawGPU(c, canvas.width, canvas.height, wl.gpu);
+    else if (key === 'tpu') drawTPU(c, canvas.width, canvas.height, wl.tpu);
+    else if (key === 'npu') drawNPU(c, canvas.width, canvas.height, wl.npu);
+    else drawFPGA(c, canvas.width, canvas.height, wl.fpga);
+  });
+
+  renderBars(wl);
+  requestAnimationFrame(loop);
+}
+
+loop();
+</script>
+</body>
+</html>

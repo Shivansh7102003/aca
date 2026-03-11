@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GPU Architecture - AI Accelerator Analysis</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <nav>
+    <a href="index.html" class="logo">ACCEL·AI</a>
+    <div class="links">
+      <a href="index.html">Home</a>
+      <a href="gpu.html" class="active">GPU</a>
+      <a href="tpu.html">TPU</a>
+      <a href="npu.html">NPU</a>
+      <a href="fpga.html">FPGA</a>
+      <a href="compare.html">Compare</a>
+    </div>
+  </nav>
+
+  <div class="sim-page">
+    <div class="sim-title">
+      <h1 class="text-cyan">GPU — SIMT Parallel Architecture</h1>
+      <p>Streaming Multiprocessors (SMs) execute thousands of threads in parallel using SIMT model. Data flows from global memory through L2 cache into cores.</p>
+    </div>
+
+    <div class="sim-canvas-wrap">
+      <canvas id="sim"></canvas>
+    </div>
+
+    <div class="sim-controls">
+      <h3>Parameters</h3>
+      <div class="control-group">
+        <label>Streaming Multiprocessors</label>
+        <input type="range" id="smCount" min="4" max="32" value="16" step="4">
+        <div class="val" id="smCountVal">16</div>
+      </div>
+      <div class="control-group">
+        <label>Cores per SM</label>
+        <input type="range" id="coresPerSm" min="32" max="256" value="128" step="32">
+        <div class="val" id="coresPerSmVal">128</div>
+      </div>
+      <div class="control-group">
+        <label>Clock Speed (GHz)</label>
+        <input type="range" id="clock" min="0.5" max="3.0" value="1.5" step="0.1">
+        <div class="val" id="clockVal">1.5</div>
+      </div>
+      <div class="control-group">
+        <label>Memory Bandwidth (GB/s)</label>
+        <input type="range" id="memBw" min="100" max="2000" value="900" step="100">
+        <div class="val" id="memBwVal">900</div>
+      </div>
+      <div class="control-group">
+        <label>Data Batch Size</label>
+        <input type="range" id="batch" min="8" max="128" value="32" step="8">
+        <div class="val" id="batchVal">32</div>
+      </div>
+    </div>
+
+    <div class="metrics">
+      <div class="metric"><div class="label">Throughput</div><div class="value text-cyan" id="mThroughput">0 TFLOPS</div></div>
+      <div class="metric"><div class="label">Utilization</div><div class="value text-green" id="mUtil">0%</div></div>
+      <div class="metric"><div class="label">Latency</div><div class="value text-magenta" id="mLatency">0 ms</div></div>
+      <div class="metric"><div class="label">Power Draw</div><div class="value text-yellow" id="mPower">0 W</div></div>
+    </div>
+  </div>
+
+<script>
+const canvas = document.getElementById('sim');
+const ctx = canvas.getContext('2d');
+const wrap = canvas.parentElement;
+
+let W, H;
+function resize() {
+  W = canvas.width = wrap.clientWidth;
+  H = canvas.height = wrap.clientHeight;
+}
+resize();
+window.addEventListener('resize', resize);
+
+// Controls
+const controls = {
+  smCount: document.getElementById('smCount'),
+  coresPerSm: document.getElementById('coresPerSm'),
+  clock: document.getElementById('clock'),
+  memBw: document.getElementById('memBw'),
+  batch: document.getElementById('batch')
+};
+
+function getParams() {
+  return {
+    sms: +controls.smCount.value,
+    cores: +controls.coresPerSm.value,
+    clock: +controls.clock.value,
+    memBw: +controls.memBw.value,
+    batch: +controls.batch.value
+  };
+}
+
+Object.values(controls).forEach(c => {
+  c.addEventListener('input', () => {
+    document.getElementById(c.id + 'Val').textContent = c.value;
+  });
+});
+
+// Particles representing data flowing through GPU
+let dataParticles = [];
+let frame = 0;
+
+function spawnBatch(p) {
+  const count = Math.min(p.batch, 40);
+  for (let i = 0; i < count; i++) {
+    dataParticles.push({
+      x: 30,
+      y: 40 + Math.random() * (H - 80),
+      phase: 0, // 0=toCache, 1=toSM, 2=processing, 3=toOutput
+      targetSm: Math.floor(Math.random() * p.sms),
+      speed: 1.5 + p.clock,
+      timer: 0,
+      processTime: 30 + Math.random() * 30 / p.clock,
+      alpha: 1
+    });
+  }
+}
+
+function update(p) {
+  frame++;
+  if (frame % Math.max(5, 30 - p.batch) === 0) spawnBatch(p);
+
+  const memX = 30, cacheX = 100;
+  const smStartX = 160, smEndX = W - 120;
+  const outX = W - 50;
+  const smWidth = (smEndX - smStartX) / p.sms;
+
+  dataParticles.forEach(d => {
+    if (d.phase === 0) {
+      d.x += d.speed * 2;
+      if (d.x >= cacheX) d.phase = 1;
+    } else if (d.phase === 1) {
+      const targetX = smStartX + d.targetSm * smWidth + smWidth / 2;
+      const targetY = 40 + (d.targetSm % 4) * ((H - 80) / 4) + (H - 80) / 8;
+      const dx = targetX - d.x, dy = targetY - d.y;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      if (dist < 5) { d.phase = 2; d.timer = 0; }
+      else { d.x += (dx / dist) * d.speed * 2.5; d.y += (dy / dist) * d.speed * 2.5; }
+    } else if (d.phase === 2) {
+      d.timer++;
+      if (d.timer > d.processTime) d.phase = 3;
+    } else if (d.phase === 3) {
+      d.x += d.speed * 3;
+      if (d.x > outX + 30) d.alpha -= 0.05;
+    }
+  });
+
+  dataParticles = dataParticles.filter(d => d.alpha > 0);
+}
+
+function draw(p) {
+  ctx.clearRect(0, 0, W, H);
+
+  // Global Memory
+  ctx.fillStyle = 'rgba(0, 229, 255, 0.06)';
+  ctx.fillRect(10, 20, 50, H - 40);
+  ctx.strokeStyle = 'rgba(0, 229, 255, 0.3)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(10, 20, 50, H - 40);
+  ctx.fillStyle = 'rgba(0,229,255,0.7)';
+  ctx.font = '9px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('GLOBAL', 35, H / 2 - 5);
+  ctx.fillText('MEM', 35, H / 2 + 7);
+
+  // L2 Cache
+  ctx.fillStyle = 'rgba(0, 229, 255, 0.04)';
+  ctx.fillRect(80, 30, 40, H - 60);
+  ctx.strokeStyle = 'rgba(0, 229, 255, 0.2)';
+  ctx.strokeRect(80, 30, 40, H - 60);
+  ctx.fillStyle = 'rgba(0,229,255,0.5)';
+  ctx.fillText('L2', 100, H / 2);
+
+  // SMs
+  const smStartX = 160, smEndX = W - 120;
+  const smWidth = (smEndX - smStartX) / p.sms;
+  const smRows = Math.min(4, p.sms);
+  const smCols = Math.ceil(p.sms / smRows);
+
+  for (let i = 0; i < p.sms; i++) {
+    const col = i % smCols;
+    const row = Math.floor(i / smCols);
+    const sx = smStartX + col * ((smEndX - smStartX) / smCols);
+    const sy = 25 + row * ((H - 50) / smRows);
+    const sw = (smEndX - smStartX) / smCols - 6;
+    const sh = (H - 50) / smRows - 6;
+
+    // Count active particles in this SM
+    const active = dataParticles.filter(d => d.targetSm === i && d.phase === 2).length;
+    const intensity = Math.min(1, active / 5);
+
+    ctx.fillStyle = `rgba(0, 229, 255, ${0.03 + intensity * 0.12})`;
+    ctx.fillRect(sx, sy, sw, sh);
+    ctx.strokeStyle = `rgba(0, 229, 255, ${0.15 + intensity * 0.4})`;
+    ctx.strokeRect(sx, sy, sw, sh);
+
+    // Draw mini cores inside SM
+    const coreRows = Math.ceil(Math.sqrt(Math.min(p.cores, 64)));
+    const coreCols = coreRows;
+    const coreW = (sw - 8) / coreCols;
+    const coreH = (sh - 18) / coreRows;
+    for (let cr = 0; cr < coreRows; cr++) {
+      for (let cc = 0; cc < coreCols; cc++) {
+        const cx = sx + 4 + cc * coreW;
+        const cy = sy + 14 + cr * coreH;
+        const coreActive = active > 0 && Math.random() < intensity;
+        ctx.fillStyle = coreActive ? `rgba(0, 229, 255, ${0.4 + Math.random() * 0.4})` : 'rgba(0, 229, 255, 0.04)';
+        ctx.fillRect(cx + 0.5, cy + 0.5, coreW - 1, coreH - 1);
+      }
+    }
+
+    ctx.fillStyle = `rgba(0, 229, 255, ${0.4 + intensity * 0.5})`;
+    ctx.font = '8px sans-serif';
+    ctx.fillText(`SM${i}`, sx + sw / 2, sy + 10);
+  }
+
+  // Output buffer
+  ctx.fillStyle = 'rgba(0, 255, 157, 0.06)';
+  ctx.fillRect(W - 70, 20, 55, H - 40);
+  ctx.strokeStyle = 'rgba(0, 255, 157, 0.3)';
+  ctx.strokeRect(W - 70, 20, 55, H - 40);
+  ctx.fillStyle = 'rgba(0,255,157,0.7)';
+  ctx.fillText('OUTPUT', W - 43, H / 2);
+
+  // Data particles
+  dataParticles.forEach(d => {
+    ctx.beginPath();
+    const colors = ['#00e5ff', '#00e5ff', '#ffd600', '#00ff9d'];
+    ctx.fillStyle = colors[d.phase];
+    ctx.globalAlpha = d.alpha * (d.phase === 2 ? 0.5 + 0.5 * Math.sin(d.timer * 0.3) : 1);
+    ctx.arc(d.x, d.y, d.phase === 2 ? 3 : 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    if (d.phase === 2) {
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, 6, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(255, 214, 0, ${0.2 + 0.2 * Math.sin(d.timer * 0.3)})`;
+      ctx.stroke();
+    }
+  });
+
+  // Connection lines (memory → cache → SMs)
+  ctx.strokeStyle = 'rgba(0, 229, 255, 0.05)';
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath(); ctx.moveTo(60, H / 2); ctx.lineTo(80, H / 2); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(120, H / 2); ctx.lineTo(160, H / 2); ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+function updateMetrics(p) {
+  const totalCores = p.sms * p.cores;
+  const tflops = (totalCores * p.clock * 2) / 1000;
+  const activeRatio = Math.min(1, dataParticles.filter(d => d.phase === 2).length / (p.sms * 2));
+  const util = Math.round(activeRatio * 100);
+  const latency = (1 / p.clock * 10 + p.batch * 0.1).toFixed(1);
+  const power = Math.round(50 + totalCores * 0.05 * p.clock + p.memBw * 0.05);
+
+  document.getElementById('mThroughput').textContent = tflops.toFixed(1) + ' TFLOPS';
+  document.getElementById('mUtil').textContent = util + '%';
+  document.getElementById('mLatency').textContent = latency + ' ms';
+  document.getElementById('mPower').textContent = power + ' W';
+}
+
+function loop() {
+  const p = getParams();
+  update(p);
+  draw(p);
+  updateMetrics(p);
+  requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>

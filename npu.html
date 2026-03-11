@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NPU Architecture - AI Accelerator Analysis</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <nav>
+    <a href="index.html" class="logo">ACCEL·AI</a>
+    <div class="links">
+      <a href="index.html">Home</a>
+      <a href="gpu.html">GPU</a>
+      <a href="tpu.html">TPU</a>
+      <a href="npu.html" class="active">NPU</a>
+      <a href="fpga.html">FPGA</a>
+      <a href="compare.html">Compare</a>
+    </div>
+  </nav>
+
+  <div class="sim-page">
+    <div class="sim-title">
+      <h1 class="text-green">NPU — Neural Processing Unit</h1>
+      <p>Dedicated neural engine with pipelined MAC arrays, on-chip SRAM, and hardware activation functions. Data flows layer by layer through specialized cores.</p>
+    </div>
+
+    <div class="sim-canvas-wrap">
+      <canvas id="sim"></canvas>
+    </div>
+
+    <div class="sim-controls">
+      <h3>Parameters</h3>
+      <div class="control-group">
+        <label>Neural Cores</label>
+        <input type="range" id="cores" min="2" max="16" value="8" step="2">
+        <div class="val" id="coresVal">8</div>
+      </div>
+      <div class="control-group">
+        <label>MACs per Core</label>
+        <input type="range" id="macs" min="128" max="2048" value="512" step="128">
+        <div class="val" id="macsVal">512</div>
+      </div>
+      <div class="control-group">
+        <label>Network Layers</label>
+        <input type="range" id="layers" min="3" max="12" value="6" step="1">
+        <div class="val" id="layersVal">6</div>
+      </div>
+      <div class="control-group">
+        <label>Clock Speed (GHz)</label>
+        <input type="range" id="clock" min="0.5" max="2.0" value="1.0" step="0.1">
+        <div class="val" id="clockVal">1.0</div>
+      </div>
+      <div class="control-group">
+        <label>SRAM Size (MB)</label>
+        <input type="range" id="sram" min="1" max="32" value="8" step="1">
+        <div class="val" id="sramVal">8</div>
+      </div>
+    </div>
+
+    <div class="metrics">
+      <div class="metric"><div class="label">Peak TOPS</div><div class="value text-green" id="mTops">0</div></div>
+      <div class="metric"><div class="label">Inferences/sec</div><div class="value text-cyan" id="mInf">0</div></div>
+      <div class="metric"><div class="label">Latency</div><div class="value text-magenta" id="mLatency">0 ms</div></div>
+      <div class="metric"><div class="label">Efficiency</div><div class="value text-yellow" id="mEff">0 TOPS/W</div></div>
+    </div>
+  </div>
+
+<script>
+const canvas = document.getElementById('sim');
+const ctx = canvas.getContext('2d');
+const wrap = canvas.parentElement;
+let W, H;
+
+function resize() { W = canvas.width = wrap.clientWidth; H = canvas.height = wrap.clientHeight; }
+resize();
+window.addEventListener('resize', resize);
+
+document.querySelectorAll('input[type=range]').forEach(el => {
+  el.addEventListener('input', () => {
+    const v = document.getElementById(el.id + 'Val');
+    if (v) v.textContent = el.value;
+  });
+});
+
+function getP() {
+  return {
+    cores: +document.getElementById('cores').value,
+    macs: +document.getElementById('macs').value,
+    layers: +document.getElementById('layers').value,
+    clock: +document.getElementById('clock').value,
+    sram: +document.getElementById('sram').value
+  };
+}
+
+let frame = 0;
+let pulses = []; // {layerIdx, neuronIdx, x, y, progress, speed}
+let neurons = []; // computed in draw based on params
+
+function update(p) {
+  frame++;
+  const speed = p.clock * 0.8;
+
+  // Spawn new pulses periodically
+  if (frame % Math.max(3, Math.round(10 / p.clock)) === 0) {
+    const neuronsPerLayer = Math.min(p.cores * 2, 12);
+    const srcNeuron = Math.floor(Math.random() * neuronsPerLayer);
+    pulses.push({
+      layer: 0,
+      neuron: srcNeuron,
+      progress: 0,
+      speed: speed
+    });
+  }
+
+  // Update pulses
+  pulses.forEach(pulse => {
+    pulse.progress += pulse.speed * 0.02;
+    if (pulse.progress >= 1) {
+      pulse.progress = 0;
+      pulse.layer++;
+      const neuronsPerLayer = Math.min(p.cores * 2, 12);
+      pulse.neuron = Math.floor(Math.random() * neuronsPerLayer);
+    }
+  });
+
+  pulses = pulses.filter(pulse => pulse.layer < p.layers);
+}
+
+function draw(p) {
+  ctx.clearRect(0, 0, W, H);
+  const margin = 60;
+  const layerSpacing = (W - margin * 2) / (p.layers + 1);
+  const neuronsPerLayer = Math.min(p.cores * 2, 12);
+  const neuronSpacing = (H - margin * 2) / (neuronsPerLayer + 1);
+  const neuronR = Math.min(12, neuronSpacing * 0.3);
+
+  // Input label
+  ctx.fillStyle = 'rgba(0, 229, 255, 0.5)';
+  ctx.font = '10px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('INPUT DATA', margin - 10, 25);
+
+  // Output label
+  ctx.fillStyle = 'rgba(0, 255, 157, 0.5)';
+  ctx.fillText('INFERENCE OUTPUT', W - margin + 10, 25);
+
+  // Track active neurons per layer for glow effect
+  const activeMap = {};
+  pulses.forEach(pulse => {
+    const key = `${pulse.layer}-${pulse.neuron}`;
+    activeMap[key] = true;
+  });
+
+  // Draw connections between layers
+  for (let l = 0; l < p.layers - 1; l++) {
+    const x1 = margin + (l + 1) * layerSpacing;
+    const x2 = margin + (l + 2) * layerSpacing;
+    for (let n1 = 0; n1 < neuronsPerLayer; n1++) {
+      const y1 = margin + (n1 + 1) * neuronSpacing;
+      for (let n2 = 0; n2 < neuronsPerLayer; n2++) {
+        const y2 = margin + (n2 + 1) * neuronSpacing;
+        const hasActivePulse = pulses.some(pulse =>
+          pulse.layer === l && (pulse.neuron === n1 || pulse.neuron === n2)
+        );
+        ctx.strokeStyle = hasActivePulse
+          ? 'rgba(0, 255, 157, 0.12)'
+          : 'rgba(0, 255, 157, 0.02)';
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+      }
+    }
+  }
+
+  // Draw neurons (circles) for each layer
+  for (let l = 0; l < p.layers; l++) {
+    const x = margin + (l + 1) * layerSpacing;
+
+    // Layer label
+    ctx.fillStyle = 'rgba(0, 255, 157, 0.3)';
+    ctx.font = '9px sans-serif';
+    ctx.fillText(l === 0 ? 'Conv' : l === p.layers - 1 ? 'FC' : `L${l}`, x, H - 15);
+
+    // MAC unit indicator
+    ctx.fillStyle = 'rgba(0, 255, 157, 0.06)';
+    ctx.fillRect(x - 18, margin + neuronSpacing - neuronR - 5, 36, neuronsPerLayer * neuronSpacing + neuronR * 2 - neuronSpacing + 10);
+    ctx.strokeStyle = 'rgba(0, 255, 157, 0.1)';
+    ctx.strokeRect(x - 18, margin + neuronSpacing - neuronR - 5, 36, neuronsPerLayer * neuronSpacing + neuronR * 2 - neuronSpacing + 10);
+
+    for (let n = 0; n < neuronsPerLayer; n++) {
+      const y = margin + (n + 1) * neuronSpacing;
+      const key = `${l}-${n}`;
+      const isActive = activeMap[key];
+
+      // Neuron circle
+      ctx.beginPath();
+      ctx.arc(x, y, neuronR, 0, Math.PI * 2);
+      ctx.fillStyle = isActive
+        ? `rgba(0, 255, 157, ${0.5 + 0.3 * Math.sin(frame * 0.15)})`
+        : 'rgba(0, 255, 157, 0.08)';
+      ctx.fill();
+      ctx.strokeStyle = isActive ? '#00ff9d' : 'rgba(0, 255, 157, 0.2)';
+      ctx.stroke();
+
+      // Active glow
+      if (isActive) {
+        ctx.beginPath();
+        ctx.arc(x, y, neuronR + 5, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(0, 255, 157, ${0.2 + 0.15 * Math.sin(frame * 0.15)})`;
+        ctx.stroke();
+      }
+    }
+  }
+
+  // Draw traveling pulses
+  pulses.forEach(pulse => {
+    if (pulse.layer >= p.layers - 1) return;
+    const x1 = margin + (pulse.layer + 1) * layerSpacing;
+    const x2 = margin + (pulse.layer + 2) * layerSpacing;
+    const y1 = margin + (pulse.neuron + 1) * neuronSpacing;
+    const nextNeuron = Math.floor(Math.random() * neuronsPerLayer);
+    const y2 = margin + (nextNeuron + 1) * neuronSpacing;
+
+    const px = x1 + (x2 - x1) * pulse.progress;
+    const py = y1 + (y2 - y1) * pulse.progress;
+
+    ctx.beginPath();
+    ctx.arc(px, py, 3, 0, Math.PI * 2);
+    ctx.fillStyle = '#00ff9d';
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(px, py, 7, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(0, 255, 157, 0.3)';
+    ctx.stroke();
+  });
+
+  // SRAM indicator at bottom
+  const sramWidth = Math.min(W - margin * 2, p.sram * 15);
+  const sramX = (W - sramWidth) / 2;
+  ctx.fillStyle = 'rgba(0, 255, 157, 0.04)';
+  ctx.fillRect(sramX, H - 45, sramWidth, 16);
+  ctx.strokeStyle = 'rgba(0, 255, 157, 0.15)';
+  ctx.strokeRect(sramX, H - 45, sramWidth, 16);
+  ctx.fillStyle = 'rgba(0, 255, 157, 0.4)';
+  ctx.font = '8px sans-serif';
+  ctx.fillText(`ON-CHIP SRAM — ${p.sram} MB`, W / 2, H - 35);
+}
+
+function updateMetrics(p) {
+  const tops = (p.cores * p.macs * 2 * p.clock) / 1000;
+  const latency = (p.layers * 0.5 / p.clock + 0.2).toFixed(1);
+  const infPerSec = Math.round(1000 / parseFloat(latency));
+  const power = Math.round(5 + p.cores * 1.5 * p.clock + p.sram * 0.2);
+  const eff = (tops / power * 1000).toFixed(1);
+
+  document.getElementById('mTops').textContent = tops.toFixed(1) + ' TOPS';
+  document.getElementById('mInf').textContent = infPerSec.toLocaleString();
+  document.getElementById('mLatency').textContent = latency + ' ms';
+  document.getElementById('mEff').textContent = eff + ' TOPS/W';
+}
+
+function loop() {
+  const p = getP();
+  update(p);
+  draw(p);
+  updateMetrics(p);
+  requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>
